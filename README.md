@@ -1,6 +1,8 @@
-# gitcat
-
-> Preview your repository as GitHub would see it — before you push.
+<p align="center"><img src="docs/assets/banner.png" alt="gitcat: Preview your repository as GitHub would see it, before publishing" width="880"></p>
+<p align="center"><strong>Preview your repository as GitHub would see it, before publishing</strong></p>
+<p align="center"><a href="https://github.com/conao3/rust-gitcat/stargazers"><img src="https://img.shields.io/github/stars/conao3/rust-gitcat?style=flat" alt="GitHub stars"></a></p>
+<p align="center"><a href="#installation">Installation</a> | <a href="#usage">Usage</a> | <a href="#development">Development</a> | <a href="#license">License</a></p>
+<h1>gitcat</h1>
 
 `gitcat` displays the output of `git ls-files` as a GitHub-style directory tree, along with a summary of tracked, untracked, and ignored files. Use it to catch `.gitignore` misconfigurations or accidentally committed secrets before publishing your work.
 
