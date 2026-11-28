@@ -127,6 +127,16 @@ cargo build
 cargo run -- repository preview-repository --output text
 ```
 
+## Release
+
+Dispatch the Release workflow from `master`. It bumps the version, verifies the crate, pushes the version commit and the tag `v<version>`, publishes `conao3-gitcat` to crates.io through trusted publishing, and creates the GitHub Release with the binaries for Linux and macOS.
+
+```sh
+gh workflow run release.yml --ref master -f version_bump=patch
+```
+
+Use `minor` or `major` for the other bumps.
+
 ## Links
 
 - **crates.io:** https://crates.io/crates/conao3-gitcat
