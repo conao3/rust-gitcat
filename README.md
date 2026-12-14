@@ -120,7 +120,7 @@ cargo run -- repository preview-repository --output text
 cargo test
 ```
 
-On non-NixOS systems, a standard Rust toolchain works fine:
+On non-NixOS systems, rustup installs the Rust version pinned in `rust-toolchain.toml` (1.100.1):
 
 ```bash
 cargo build
