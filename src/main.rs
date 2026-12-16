@@ -1,10 +1,11 @@
 mod error;
 mod grammar;
 mod output;
+mod repository;
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process;
 
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
@@ -12,8 +13,9 @@ use colored::Colorize;
 use serde::Serialize;
 use serde_json::Value;
 
-use error::{Result, other, target};
+use error::{Result, other, parameter};
 use output::{OutputFormat, Response};
+use repository::{Preview, human_path, json_path};
 
 #[derive(Parser)]
 #[command(
@@ -51,190 +53,129 @@ struct PreviewRepositoryArgs {
     /// Directory inside the git repository to preview
     #[arg(long, default_value = ".")]
     repository_path: PathBuf,
-    /// Include the content of the tracked README.md
+    /// Include the indexed README.md
     #[arg(long, action = ArgAction::SetTrue, overrides_with = "no_readme")]
     readme: bool,
     /// Leave out README.md (default)
     #[arg(long, action = ArgAction::SetTrue, overrides_with = "readme")]
     no_readme: bool,
+    /// Limit the text tree to N levels below the repository root (0 shows only the root)
+    #[arg(long, conflicts_with = "summary")]
+    max_depth: Option<usize>,
+    /// Show counts without listing tracked paths
+    #[arg(long)]
+    summary: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
-struct PreviewRepositoryReport {
+struct PreviewRepositoryReport<'a> {
     repository_name: String,
-    tracked_files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracked_files: Option<Vec<String>>,
     tracked_file_count: usize,
     untracked_file_count: usize,
     ignored_file_count: usize,
-    readme: Option<String>,
+    readme: Option<&'a str>,
 }
 
-enum TreeEntry {
-    File,
-    Dir(BTreeMap<String, TreeEntry>),
+type Tree<'a> = BTreeMap<&'a [u8], TreeEntry<'a>>;
+
+#[derive(Default)]
+struct TreeEntry<'a> {
+    leaf: bool,
+    directory: bool,
+    children: Tree<'a>,
 }
 
-fn git_command(repository_path: &Path, args: &[&str]) -> Result<String> {
-    let output = process::Command::new("git")
-        .arg("-C")
-        .arg(repository_path)
-        .args(args)
-        .output()
-        .map_err(|error| other(format!("failed to run git: {error}")))?;
-    if !output.status.success() {
-        return Err(target(format!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn check_git_repo(repository_path: &Path) -> Result<()> {
-    git_command(repository_path, &["rev-parse", "--is-inside-work-tree"])
-        .map(|_| ())
-        .map_err(|_| {
-            target(format!(
-                "{} is not inside a git repository",
-                repository_path.display()
-            ))
-        })
-}
-
-fn lines(output: &str) -> Vec<String> {
-    output
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn build_tree(files: &[String]) -> BTreeMap<String, TreeEntry> {
-    let mut root: BTreeMap<String, TreeEntry> = BTreeMap::new();
+fn build_tree(files: &[Vec<u8>], max_depth: Option<usize>) -> Tree<'_> {
+    let mut root = Tree::new();
     for file in files {
-        let parts: Vec<&str> = file.split('/').collect();
+        let mut parts = file.split(|&byte| byte == b'/').peekable();
         let mut current = &mut root;
-        for (i, part) in parts.iter().enumerate() {
-            if i == parts.len() - 1 {
-                current.entry(part.to_string()).or_insert(TreeEntry::File);
+        for _ in 0..max_depth.unwrap_or(usize::MAX) {
+            let Some(part) = parts.next() else { break };
+            let entry = current.entry(part).or_default();
+            if parts.peek().is_some() {
+                entry.directory = true;
+                current = &mut entry.children;
             } else {
-                current = match current
-                    .entry(part.to_string())
-                    .or_insert_with(|| TreeEntry::Dir(BTreeMap::new()))
-                {
-                    TreeEntry::Dir(map) => map,
-                    TreeEntry::File => unreachable!(),
-                };
+                // An unmerged index can have both a path and children at that path.
+                entry.leaf = true;
+                break;
             }
         }
     }
     root
 }
 
-fn write_tree(tree: &BTreeMap<String, TreeEntry>, prefix: &str, out: &mut String) {
-    let entries: Vec<_> = tree.iter().collect();
-    for (i, (name, entry)) in entries.iter().enumerate() {
-        let is_last = i == entries.len() - 1;
+fn write_tree(tree: &Tree<'_>, prefix: &str, out: &mut String) {
+    let mut entries = tree.iter().peekable();
+    while let Some((name, entry)) = entries.next() {
+        let is_last = entries.peek().is_none();
         let connector = if is_last { "└── " } else { "├── " };
-        match entry {
-            TreeEntry::Dir(_) => {
-                let _ = writeln!(out, "{prefix}{connector}{}", name.bold().cyan());
+        let mut name = human_path(name);
+        if entry.directory {
+            if entry.children.is_empty() {
+                name.push('/');
             }
-            TreeEntry::File => {
-                let _ = writeln!(out, "{prefix}{connector}{name}");
+            let _ = write!(out, "{prefix}{connector}{}", name.bold().cyan());
+            if entry.leaf {
+                out.push_str(" [also a file in the index]");
             }
-        }
-        if let TreeEntry::Dir(children) = entry {
+            out.push('\n');
             let child_prefix = if is_last {
                 format!("{prefix}    ")
             } else {
                 format!("{prefix}│   ")
             };
-            write_tree(children, &child_prefix, out);
+            write_tree(&entry.children, &child_prefix, out);
+        } else {
+            let _ = writeln!(out, "{prefix}{connector}{name}");
         }
     }
 }
 
-fn preview(repository_path: &Path, readme: bool) -> Result<PreviewRepositoryReport> {
-    check_git_repo(repository_path)?;
-
-    let tracked_files = lines(&git_command(repository_path, &["ls-files"])?);
-    let untracked_file_count = lines(&git_command(
-        repository_path,
-        &["ls-files", "--others", "--exclude-standard"],
-    )?)
-    .len();
-    let ignored_file_count = lines(&git_command(
-        repository_path,
-        &["ls-files", "--others", "-i", "--exclude-standard"],
-    )?)
-    .len();
-
-    let repo_root = git_command(repository_path, &["rev-parse", "--show-toplevel"])?;
-    let repository_name = Path::new(repo_root.trim())
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| ".".to_string());
-
-    let readme = if readme && tracked_files.iter().any(|f| f == "README.md") {
-        Some(
-            std::fs::read_to_string(repository_path.join("README.md"))
-                .map_err(|error| target(format!("failed to read README.md: {error}")))?,
-        )
-    } else {
-        None
-    };
-
-    Ok(PreviewRepositoryReport {
-        repository_name,
-        tracked_file_count: tracked_files.len(),
-        tracked_files,
-        untracked_file_count,
-        ignored_file_count,
-        readme,
-    })
-}
-
-fn render_text(report: &PreviewRepositoryReport, readme: bool) -> String {
+fn render_text(report: &Preview, readme: bool, max_depth: Option<usize>) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "{}", report.repository_name.bold().cyan());
-    write_tree(&build_tree(&report.tracked_files), "", &mut out);
+    let _ = writeln!(out, "{}", human_path(&report.name).bold().cyan());
+    if let Some(files) = &report.tracked_files {
+        write_tree(&build_tree(files, max_depth), "", &mut out);
+    }
 
     out.push('\n');
     let _ = writeln!(
         out,
         "{} {} tracked file(s)",
         "●".green(),
-        report.tracked_file_count
+        report.tracked_count
     );
     let _ = writeln!(
         out,
         "{} {} untracked file(s)",
         "●".yellow(),
-        report.untracked_file_count
+        report.untracked_count
     );
     let _ = writeln!(
         out,
         "{} {} gitignored file(s)",
         "●".bright_black(),
-        report.ignored_file_count
+        report.ignored_count
     );
 
     if readme {
         out.push('\n');
         match &report.readme {
             Some(content) => {
-                let _ = writeln!(
-                    out,
-                    "{}",
-                    "─── README.md (as rendered on GitHub) ───".dimmed()
-                );
+                let _ = writeln!(out, "{}", "─── README.md from the Git index ───".dimmed());
                 let _ = writeln!(out, "{content}");
             }
             None => {
-                let _ = writeln!(out, "{}", "No README.md found in tracked files.".dimmed());
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    "No regular, resolved README.md found in the Git index.".dimmed()
+                );
             }
         }
     }
@@ -275,17 +216,43 @@ fn run() -> Result<()> {
     };
 
     let Command::Repository(RepositoryCommand::Preview(args)) = cli.command;
+    if args.max_depth.is_some() && cli.output != OutputFormat::Text {
+        return Err(parameter("--max-depth requires --output text"));
+    }
     let readme = args.readme && !args.no_readme;
-    let report = preview(&args.repository_path, readme)?;
-    let text = render_text(&report, readme);
+    let report = repository::preview(&args.repository_path, readme, args.summary)?;
+    let response = match cli.output {
+        OutputFormat::Text => Response {
+            value: Value::Null,
+            text: Some(render_text(&report, readme, args.max_depth)),
+        },
+        OutputFormat::Json | OutputFormat::Table => {
+            let path = if cli.output == OutputFormat::Json {
+                json_path
+            } else {
+                human_path
+            };
+            Response {
+                value: to_value(&PreviewRepositoryReport {
+                    repository_name: path(&report.name),
+                    tracked_files: report
+                        .tracked_files
+                        .as_ref()
+                        .map(|files| files.iter().map(|name| path(name)).collect()),
+                    tracked_file_count: report.tracked_count,
+                    untracked_file_count: report.untracked_count,
+                    ignored_file_count: report.ignored_count,
+                    readme: report.readme.as_deref(),
+                })?,
+                text: None,
+            }
+        }
+    };
     print!(
         "{}",
         output::render(
             &grammar::pascal_case("preview-repository"),
-            Response {
-                value: to_value(&report)?,
-                text: Some(text),
-            },
+            response,
             cli.output
         )?
     );
@@ -299,13 +266,13 @@ mod tests {
     #[test]
     fn tree_nests_directories_under_their_parent() {
         let files = vec![
-            "Cargo.toml".to_owned(),
-            "src/main.rs".to_owned(),
-            "src/output.rs".to_owned(),
+            b"Cargo.toml".to_vec(),
+            b"src/main.rs".to_vec(),
+            b"src/output.rs".to_vec(),
         ];
         colored::control::set_override(false);
         let mut out = String::new();
-        write_tree(&build_tree(&files), "", &mut out);
+        write_tree(&build_tree(&files, None), "", &mut out);
         assert_eq!(
             out,
             "├── Cargo.toml\n└── src\n    ├── main.rs\n    └── output.rs\n"

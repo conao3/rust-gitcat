@@ -4,7 +4,7 @@
 <p align="center"><a href="#installation">Installation</a> | <a href="#usage">Usage</a> | <a href="#development">Development</a> | <a href="#license">License</a></p>
 <h1>gitcat</h1>
 
-`gitcat` displays the output of `git ls-files` as a GitHub-style directory tree, along with a summary of tracked, untracked, and ignored files. Use it to catch `.gitignore` misconfigurations or accidentally committed secrets before publishing your work.
+`gitcat` displays the Git index as a GitHub-style directory tree, along with counts for untracked and ignored files in the working tree. Use it to catch `.gitignore` misconfigurations or accidentally committed secrets before publishing your work.
 
 ## Why?
 
@@ -14,7 +14,7 @@ After vibe-coding sessions, AI agents can create many files. Before pushing to G
 - No test/temp files committed
 - Your `.gitignore` is actually working
 
-Instead of pushing just to see the GitHub file tree, `gitcat` shows you exactly what GitHub would display.
+Instead of pushing to see the file tree, use `gitcat` to preview the paths in your local index, including staged changes. It does not contact GitHub or scan file contents.
 
 ## Installation
 
@@ -30,7 +30,7 @@ The CLI takes input in the AWS CLI grammar: `gitcat [global options] <command> <
 
 ### Basic tree view
 
-Run inside any git repository:
+Run anywhere inside a Git working tree, including a subdirectory:
 
 ```bash
 gitcat repository preview-repository --output text
@@ -55,11 +55,13 @@ rust-gitcat
 ```
 
 The summary tells you at a glance:
-- 🟢 **tracked** — files Git knows about (what GitHub will show)
-- 🟡 **untracked** — files not yet added to Git (not on GitHub)
-- ⚫ **gitignored** — files excluded by `.gitignore`
+- 🟢 **tracked** — distinct paths in the Git index (conflict stages count once)
+- 🟡 **untracked** — files in the working tree that are neither indexed nor ignored
+- ⚫ **gitignored** — untracked files matched by Git's standard ignore rules
 
-Without `--output text`, gitcat prints the same result as JSON:
+Symbolic links and submodules appear as single entries; the tree does not traverse them. A newly initialized repository is valid, even before the first commit.
+
+JSON is the default; use `--output table` for a human-readable table.
 
 ```json
 {
@@ -72,13 +74,31 @@ Without `--output text`, gitcat prints the same result as JSON:
 }
 ```
 
+JSON preserves UTF-8 names exactly, including whitespace. Text and table escape
+tabs, newlines, and other control characters in names to keep each entry on one
+line. Names that are not valid UTF-8 use quoted octal escapes in all formats.
+
+### Limit the tree or show counts only
+
+```bash
+gitcat repository preview-repository --output text --max-depth 2
+gitcat repository preview-repository --summary
+```
+
+Depth counts levels below the repository root: `0` shows the root only and `1`
+shows its immediate children. A directory with hidden descendants ends in `/`.
+Depth does not change the repository-wide counts. `--summary` omits the tree in
+text and the `TrackedFiles` field in JSON and table; all counts stay the same.
+
 ### Show README.md
 
 ```bash
 gitcat repository preview-repository --readme --output text
 ```
 
-Displays the tree view followed by the contents of `README.md` (if tracked), so you can preview what GitHub will render on your repository's front page. In JSON the content is in `Readme`.
+Displays the raw UTF-8 text of the root `README.md` from the Git index, not the
+unstaged working-tree copy. If it is missing, a symbolic link, or unresolved
+during a merge, there is no README preview. In JSON the content is in `Readme`.
 
 ### Preview another directory
 
@@ -91,7 +111,9 @@ gitcat repository preview-repository --repository-path ~/src/my-project --output
 `gitcat repository preview-repository`:
 
 - `--repository-path <DIR>`: directory inside the git repository to preview (default `.`).
-- `--readme` / `--no-readme`: include the content of the tracked `README.md` (default `--no-readme`).
+- `--readme` / `--no-readme`: include the indexed root `README.md` (default `--no-readme`).
+- `--max-depth <N>`: limit the text tree to N levels below the root. Requires `--output text` and cannot be combined with `--summary`.
+- `--summary`: show counts without listing tracked paths in any format.
 
 Common to every subcommand:
 

@@ -52,24 +52,21 @@ fn value_range(arg: &Arg) -> ValueRange {
 }
 
 /// Expands `file://` values and rewrites a trailing `help` on an operation into `--help`.
-pub fn prepare(root: &Command, raw: Vec<OsString>) -> Result<Vec<String>> {
-    let mut argv = Vec::new();
-    for token in raw {
-        let token = token
-            .into_string()
-            .map_err(|token| parameter(format!("argument is not UTF-8: {token:?}")))?;
-        argv.push(if argv.is_empty() {
-            token
-        } else {
-            expand_file_value(&token)?
-        });
+pub fn prepare(root: &Command, mut argv: Vec<OsString>) -> Result<Vec<OsString>> {
+    for token in argv.iter_mut().skip(1) {
+        if let Some(value) = token.to_str() {
+            *token = expand_file_value(value)?.into();
+        }
     }
 
     let mut command = root;
-    let mut path = Vec::new();
+    let mut in_subcommand = false;
     let mut index = 1;
     while index < argv.len() {
-        let token = argv[index].clone();
+        let Some(token) = argv[index].to_str() else {
+            index += 1;
+            continue;
+        };
         if token == "--" {
             break;
         }
@@ -80,23 +77,26 @@ pub fn prepare(root: &Command, raw: Vec<OsString>) -> Result<Vec<String>> {
                 while range.takes_values()
                     && index + 1 < argv.len()
                     && taken < range.max_values()
-                    && !argv[index + 1].starts_with("--")
+                    && !argv[index + 1]
+                        .to_str()
+                        .is_some_and(|value| value.starts_with("--"))
                     && (range.min_values() > 0
-                        || arg
-                            .get_possible_values()
-                            .iter()
-                            .any(|value| value.matches(&argv[index + 1], false)))
+                        || arg.get_possible_values().iter().any(|value| {
+                            argv[index + 1]
+                                .to_str()
+                                .is_some_and(|next| value.matches(next, false))
+                        }))
                 {
                     index += 1;
                     taken += 1;
                 }
             }
         } else if !token.starts_with('-') {
-            if let Some(subcommand) = command.find_subcommand(&token) {
+            if let Some(subcommand) = command.find_subcommand(token) {
                 command = subcommand;
-                path.push(token);
-            } else if token == "help" && !command.has_subcommands() && !path.is_empty() {
-                argv[index] = "--help".to_string();
+                in_subcommand = true;
+            } else if token == "help" && !command.has_subcommands() && in_subcommand {
+                argv[index] = "--help".into();
             }
         }
         index += 1;
