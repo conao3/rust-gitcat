@@ -5,6 +5,7 @@ mod repository;
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::process;
 
@@ -88,6 +89,19 @@ struct TreeEntry<'a> {
     children: Tree<'a>,
 }
 
+impl Drop for TreeEntry<'_> {
+    fn drop(&mut self) {
+        let mut pending = vec![std::mem::take(&mut self.children)];
+        while let Some(children) = pending.pop() {
+            for mut child in children.into_values() {
+                if !child.children.is_empty() {
+                    pending.push(std::mem::take(&mut child.children));
+                }
+            }
+        }
+    }
+}
+
 fn build_tree(files: &[Vec<u8>], max_depth: Option<usize>) -> Tree<'_> {
     let mut root = Tree::new();
     for file in files {
@@ -109,9 +123,17 @@ fn build_tree(files: &[Vec<u8>], max_depth: Option<usize>) -> Tree<'_> {
     root
 }
 
-fn write_tree(tree: &Tree<'_>, prefix: &str, out: &mut String) {
-    let mut entries = tree.iter().peekable();
-    while let Some((name, entry)) = entries.next() {
+// Neither rendering nor dropping recurses, because the index does not limit depth.
+fn write_tree(tree: &Tree<'_>, out: &mut String) {
+    let mut prefix = String::new();
+    // Each level keeps the prefix length to restore when it ends.
+    let mut levels = vec![(tree.iter().peekable(), 0)];
+    while let Some((entries, parent_prefix)) = levels.last_mut() {
+        let Some((name, entry)) = entries.next() else {
+            prefix.truncate(*parent_prefix);
+            levels.pop();
+            continue;
+        };
         let is_last = entries.peek().is_none();
         let connector = if is_last { "└── " } else { "├── " };
         let mut name = human_path(name);
@@ -124,12 +146,9 @@ fn write_tree(tree: &Tree<'_>, prefix: &str, out: &mut String) {
                 out.push_str(" [also a file in the index]");
             }
             out.push('\n');
-            let child_prefix = if is_last {
-                format!("{prefix}    ")
-            } else {
-                format!("{prefix}│   ")
-            };
-            write_tree(&entry.children, &child_prefix, out);
+            let parent_prefix = prefix.len();
+            prefix.push_str(if is_last { "    " } else { "│   " });
+            levels.push((entry.children.iter().peekable(), parent_prefix));
         } else {
             let _ = writeln!(out, "{prefix}{connector}{name}");
         }
@@ -140,7 +159,7 @@ fn render_text(report: &Preview, readme: bool, max_depth: Option<usize>) -> Stri
     let mut out = String::new();
     let _ = writeln!(out, "{}", human_path(&report.name).bold().cyan());
     if let Some(files) = &report.tracked_files {
-        write_tree(&build_tree(files, max_depth), "", &mut out);
+        write_tree(&build_tree(files, max_depth), &mut out);
     }
 
     out.push('\n');
@@ -248,15 +267,23 @@ fn run() -> Result<()> {
             }
         }
     };
-    print!(
-        "{}",
-        output::render(
-            &grammar::pascal_case("preview-repository"),
-            response,
-            cli.output
-        )?
-    );
-    Ok(())
+    write_output(&output::render(
+        &grammar::pascal_case("preview-repository"),
+        response,
+        cli.output,
+    )?)
+}
+
+fn write_output(text: &str) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    match stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        // The reader, such as `head`, has all the output it wants.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result.map_err(|error| other(format!("failed to write output: {error}"))),
+    }
 }
 
 #[cfg(test)]
@@ -272,10 +299,27 @@ mod tests {
         ];
         colored::control::set_override(false);
         let mut out = String::new();
-        write_tree(&build_tree(&files, None), "", &mut out);
+        write_tree(&build_tree(&files, None), &mut out);
         assert_eq!(
             out,
             "├── Cargo.toml\n└── src\n    ├── main.rs\n    └── output.rs\n"
         );
+    }
+
+    #[test]
+    fn deep_trees_do_not_exhaust_the_stack() {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(|| {
+                const DEPTH: usize = 2000;
+                let files = vec![format!("{}file", "d/".repeat(DEPTH)).into_bytes()];
+                let mut out = String::new();
+                write_tree(&build_tree(&files, None), &mut out);
+                assert_eq!(out.lines().count(), DEPTH + 1);
+                assert!(out.ends_with("└── file\n"));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

@@ -14,7 +14,13 @@ pub struct Preview {
 }
 
 fn git(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    // A preview must neither run the repository's fsmonitor hook, which can
+    // write to the working tree, nor fetch objects missing from a partial clone.
+    // An empty protocol allowlist also covers Git without GIT_NO_LAZY_FETCH.
     let output = Command::new("git")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .args(["-c", "core.fsmonitor=false"])
         .arg("-C")
         .arg(path)
         .args(args)

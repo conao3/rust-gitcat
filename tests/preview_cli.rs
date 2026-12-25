@@ -367,3 +367,135 @@ fn operation_help_explains_the_new_options() {
         "{help}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn preview_never_runs_the_configured_fsmonitor_hook() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = TempDir::new();
+    let repo = fixture.repo("monitored");
+    write_file(&repo, "README.md", "indexed\n");
+    fixture.git(&repo, &["add", "."]);
+    let hook = fixture.0.join("monitor");
+    fs::write(&hook, "#!/bin/sh\n: > mutated\nprintf 'token\\0/\\0'\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    fixture.git(&repo, &["config", "core.fsmonitor", hook.to_str().unwrap()]);
+
+    let report = fixture.report(&repo, &["--readme"]);
+    assert!(!repo.join("mutated").exists(), "the hook changed the tree");
+    assert_eq!(report["UntrackedFileCount"], 0);
+    assert_eq!(report["Readme"], "indexed\n");
+}
+
+#[test]
+fn readme_missing_from_a_partial_clone_is_not_fetched() {
+    let fixture = TempDir::new();
+    let origin = fixture.repo("origin");
+    write_file(&origin, "README.md", "remote only\n");
+    fixture.git(&origin, &["add", "."]);
+    fixture.git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    fixture.git(
+        &origin,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-qm",
+            "Fixture",
+        ],
+    );
+    let url = format!("file://{}", origin.display());
+    fixture.git(
+        &fixture.0,
+        &[
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=blob:none",
+            &url,
+            "partial",
+        ],
+    );
+    let partial = fixture.0.join("partial");
+    fixture.git(&partial, &["read-tree", "HEAD"]);
+    let objects = fixture.git(&partial, &["count-objects", "-v"]);
+
+    assert_eq!(fixture.report(&partial, &[])["TrackedFileCount"], 1);
+    let output = fixture.preview(&partial, &["--readme"]);
+    assert_eq!(output.status.code(), Some(254), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        fixture.git(&partial, &["count-objects", "-v"]),
+        objects,
+        "the preview downloaded objects"
+    );
+}
+
+#[test]
+fn closed_output_pipe_ends_the_preview_quietly() {
+    let fixture = TempDir::new();
+    let repo = fixture.repo("pipe");
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = fixture
+        .command(env!("CARGO_BIN_EXE_gitcat"))
+        .args(["repository", "preview-repository", "--repository-path"])
+        .arg(&repo)
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+        .wait_with_output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn output_write_failure_is_reported_with_exit_code_255() {
+    let fixture = TempDir::new();
+    let repo = fixture.repo("full");
+    let output = fixture
+        .command(env!("CARGO_BIN_EXE_gitcat"))
+        .args(["repository", "preview-repository", "--repository-path"])
+        .arg(&repo)
+        .stdout(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+        .wait_with_output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(255), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("error: failed to write output: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn binary_files_are_listed_and_a_binary_readme_is_an_error() {
+    let fixture = TempDir::new();
+    let repo = fixture.repo("binary");
+    for path in ["README.md", "image.bin"] {
+        fs::write(repo.join(path), b"\x89PNG\0\xff\xfe").unwrap();
+    }
+    fixture.git(&repo, &["add", "."]);
+    assert_eq!(
+        fixture.report(&repo, &[])["TrackedFiles"],
+        json!(["README.md", "image.bin"])
+    );
+    let output = fixture.preview(&repo, &["--readme"]);
+    assert_eq!(output.status.code(), Some(254), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("README.md is not UTF-8"));
+}

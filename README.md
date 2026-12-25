@@ -14,7 +14,7 @@ After vibe-coding sessions, AI agents can create many files. Before pushing to G
 - No test/temp files committed
 - Your `.gitignore` is actually working
 
-Instead of pushing to see the file tree, use `gitcat` to preview the paths in your local index, including staged changes. It does not contact GitHub or scan file contents.
+Instead of pushing to see the file tree, use `gitcat` to preview the paths in your local index, including staged changes. It does not contact GitHub, scan file contents, change the working tree, or run the repository's `core.fsmonitor` hook.
 
 ## Installation
 
@@ -98,7 +98,8 @@ gitcat repository preview-repository --readme --output text
 
 Displays the raw UTF-8 text of the root `README.md` from the Git index, not the
 unstaged working-tree copy. If it is missing, a symbolic link, or unresolved
-during a merge, there is no README preview. In JSON the content is in `Readme`.
+during a merge, there is no README preview. A README that is not UTF-8, or whose
+content a partial clone has not downloaded, is an error (exit code `254`). In JSON the content is in `Readme`.
 
 ### Preview another directory
 
@@ -120,7 +121,7 @@ Common to every subcommand:
 - A value starting with `file://` is replaced by the content of that file. Read stdin with `file:///dev/stdin`.
 - Global options: `--output json|text|table` (default `json`; `text` prints the tree), `--debug`, `--version`.
 - `help` works at every level: `gitcat help`, `gitcat repository help`, `gitcat repository preview-repository help`.
-- Exit codes: `0` success, `252` syntax or parameter error, `254` the path is not inside a git repository or git failed on it, `255` other failures.
+- Exit codes: `0` success, `252` syntax or parameter error, `254` the path is not inside a git repository or git failed on it, `255` other failures, such as a failed write to standard output. A reader that closes the pipe early, such as `head`, is not a failure.
 
 ## Development
 
@@ -166,4 +167,4 @@ Use `minor` or `major` for the other bumps.
 
 ## License
 
-MIT
+Apache-2.0
