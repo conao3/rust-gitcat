@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use error::{Result, other, parameter};
-use output::{OutputFormat, Response};
+use output::OutputFormat;
 use repository::{Preview, human_path, json_path};
 
 #[derive(Parser)]
@@ -216,6 +216,20 @@ fn to_value<T: Serialize>(value: &T) -> Result<Value> {
     serde_json::to_value(value).map_err(|error| other(error.to_string()))
 }
 
+fn report_value(report: &Preview, path: fn(&[u8]) -> String) -> Result<Value> {
+    to_value(&PreviewRepositoryReport {
+        repository_name: path(&report.name),
+        tracked_files: report
+            .tracked_files
+            .as_ref()
+            .map(|files| files.iter().map(|name| path(name)).collect()),
+        tracked_file_count: report.tracked_count,
+        untracked_file_count: report.untracked_count,
+        ignored_file_count: report.ignored_count,
+        readme: report.readme.as_deref(),
+    })
+}
+
 fn run() -> Result<()> {
     let mut root = Cli::command();
     root.build();
@@ -240,38 +254,15 @@ fn run() -> Result<()> {
     }
     let readme = args.readme && !args.no_readme;
     let report = repository::preview(&args.repository_path, readme, args.summary)?;
-    let response = match cli.output {
-        OutputFormat::Text => Response {
-            value: Value::Null,
-            text: Some(render_text(&report, readme, args.max_depth)),
-        },
-        OutputFormat::Json | OutputFormat::Table => {
-            let path = if cli.output == OutputFormat::Json {
-                json_path
-            } else {
-                human_path
-            };
-            Response {
-                value: to_value(&PreviewRepositoryReport {
-                    repository_name: path(&report.name),
-                    tracked_files: report
-                        .tracked_files
-                        .as_ref()
-                        .map(|files| files.iter().map(|name| path(name)).collect()),
-                    tracked_file_count: report.tracked_count,
-                    untracked_file_count: report.untracked_count,
-                    ignored_file_count: report.ignored_count,
-                    readme: report.readme.as_deref(),
-                })?,
-                text: None,
-            }
-        }
+    let rendered = match cli.output {
+        OutputFormat::Text => render_text(&report, readme, args.max_depth),
+        OutputFormat::Json => output::json(&report_value(&report, json_path)?)?,
+        OutputFormat::Table => output::table(
+            &grammar::pascal_case("preview-repository"),
+            &report_value(&report, human_path)?,
+        ),
     };
-    write_output(&output::render(
-        &grammar::pascal_case("preview-repository"),
-        response,
-        cli.output,
-    )?)
+    write_output(&rendered)
 }
 
 fn write_output(text: &str) -> Result<()> {
