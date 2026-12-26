@@ -1,0 +1,39 @@
+{
+  "base": "132adff1e19a1336d6bdeb918b28ed38ab8dfc86",
+  "environment": "Codex Cloud x86_64 Linux, Rust 1.100.1, Git 2.56.1, dependencies fetched",
+  "command": "cargo test --locked",
+  "unit_tests": 5,
+  "integration_tests": 13,
+  "runs": 10,
+  "exit_codes": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "observed_failures": 0,
+  "wall_seconds": [
+    5.397946,
+    0.184954,
+    0.180019,
+    0.290869,
+    0.22704,
+    0.191802,
+    0.200136,
+    0.201086,
+    0.216682,
+    0.217117
+  ],
+  "first_run": "Empty test build cache after Clippy",
+  "warm_median_seconds": 0.201086,
+  "clippy_seconds": {
+    "empty_target": 8.777438,
+    "warm": 0.109867
+  }
+}

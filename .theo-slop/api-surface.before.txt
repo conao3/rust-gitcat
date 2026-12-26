@@ -1,0 +1,70 @@
+Binary only. No library target or exported Rust API.
+gitcat 0.1.1
+Preview your repository as GitHub would see it
+
+Usage: gitcat [OPTIONS] <COMMAND>
+
+Commands:
+  repository  Preview a git repository
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Global Options:
+      --output <OUTPUT>  Output format (text prints the GitHub-style tree) [default: json] [possible values: json, text, table]
+      --debug            Print debug logs to stderr
+Preview a git repository
+
+Usage: gitcat repository [OPTIONS] <COMMAND>
+
+Commands:
+  preview-repository  List the tracked files as GitHub shows them and count the untracked and gitignored files
+  help                Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Global Options:
+      --output <OUTPUT>  Output format (text prints the GitHub-style tree) [default: json] [possible values: json, text, table]
+      --debug            Print debug logs to stderr
+List the tracked files as GitHub shows them and count the untracked and gitignored files
+
+Usage: gitcat repository preview-repository [OPTIONS]
+
+Options:
+      --repository-path <REPOSITORY_PATH>
+          Directory inside the git repository to preview [default: .]
+      --readme
+          Include the indexed README.md
+      --no-readme
+          Leave out README.md (default)
+      --max-depth <MAX_DEPTH>
+          Limit the text tree to N levels below the repository root (0 shows only the root)
+      --summary
+          Show counts without listing tracked paths
+  -h, --help
+          Print help
+
+Global Options:
+      --output <OUTPUT>  Output format (text prints the GitHub-style tree) [default: json] [possible values: json, text, table]
+      --debug            Print debug logs to stderr
+
+Additional CLI behavior
+The operation accepts help as an alias for --help. UTF-8 file:// values expand
+from files before parsing, including --name=file://path. Debug logs expanded argv.
+The last README switch wins. Depth requires text and conflicts with summary.
+JSON fields in order
+  RepositoryName string
+  TrackedFiles string[] (absent with --summary)
+  TrackedFileCount integer
+  UntrackedFileCount integer
+  IgnoredFileCount integer
+  Readme string or null
+The root and tracked files come from Git, with conflict stages counted once.
+The other counts use working tree paths and standard excludes. README.md must
+be a regular stage-zero UTF-8 blob. Invalid UTF-8 names use quoted octal escapes.
+Text prints a tree and counts. Table prints PreviewRepository fields.
+Exit 0 success/help/version/closed preview pipe, 252 parameter error,
+254 target or Git failure, 255 other failure including output errors.
