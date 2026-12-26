@@ -1,0 +1,100 @@
+{
+  "stage": 2,
+  "auditor_commit": "cb4cb42b9546cfd51d636756a6a11bc0c8f7841a",
+  "summary": {
+    "survived": 3,
+    "disproved": 5,
+    "vetoed": 0
+  },
+  "workflow_actions_lock_needed": false,
+  "checks": [
+    "The totals cover the eight audit.json findings. Performance and CI leads are assessed separately below. Disproved means the proposed change failed the acceptance criteria, even when its premise was accurate.",
+    "Cargo.toml defines only the gitcat binary. Private modules expose no downstream Rust library symbols. The Makefile and integration tests consume the CLI. Preserve flags, help, output order, field types and omissions, path encoding, display layout, exit codes and closed-pipe behavior.",
+    "Rust 1.100.1 cargo test --locked passed all 5 unit and 13 integration tests. Temporary Unix indexes reproduced two identical decoded TrackedFiles strings with count 2 and distinct table labels. Conflict counts were 3 in both full and summary JSON. Summary omitted TrackedFiles. Both tables showed PreviewRepository.",
+    "No fixed or victim sleeps in source or tests. Child waits synchronize actual Git and CLI completion. Workflow timeouts remain intact. No workflow or actions.lock changes."
+  ],
+  "findings": [
+    {
+      "id": 1,
+      "verdict": "survived",
+      "title": "Distinct index paths collide in JSON",
+      "location": "src/repository.rs:131-133,160-173 and src/main.rs:248-265",
+      "reason": "Git returned two distinct NUL records for hex ff and 22 5c 33 37 37 22. The former becomes a quoted octal string and the latter already is that UTF-8 string. JSON serialization escapes both identically. A consumer using strings as keys loses one entry. The Unix filename test covers each encoding separately. README.md:77-79 promises both spellings, so preserve the default schema and bytes. Any lossless representation needs separate opt-in design."
+    },
+    {
+      "id": 2,
+      "verdict": "disproved",
+      "title": "Width assertion",
+      "location": "src/output.rs:214-219 and tests/preview_cli.rs:139-195",
+      "reason": "Zero or one line passes windows(2), but the two-line fixture exercises display widths of 4 and 2 and catches mispadding. The Unix CLI test requires Japanese and other path labels, unwraps the first line and checks every width. Missing all table output fails there. The unit test has a blind spot, but no observed output defect or infallible test justifies churn."
+    },
+    {
+      "id": 3,
+      "verdict": "survived",
+      "title": "Unreachable generic text formatter",
+      "location": "src/main.rs:243-274 and src/output.rs:26-33,57-94,198-211",
+      "reason": "The only render call passes the same format that constructed the response. Text always carries Some(render_text(...)), even for summary and an empty index. Only JSON and table carry None. The email fixture calls text directly and meaningfully tests it, but no CLI path can use that fallback or its line helper. Preserve the tree, counts, README and shared scalar helpers."
+    },
+    {
+      "id": 4,
+      "verdict": "survived",
+      "title": "Unreachable recursive table paths",
+      "location": "src/main.rs:71-81,254-267 and src/output.rs:114-189",
+      "reason": "The sole table root is a serialized report object. Counts, name and nullable README are scalars. Even JSON-looking README content stays a string. TrackedFiles is omitted or a string array, including the empty array which passes all(is_scalar). No field triggers recursion, so array and scalar roots are unreachable too. Keep flat arrays, empty cells, multiline display and Unicode alignment. The Review unit fixture is also flat."
+    },
+    {
+      "id": 5,
+      "verdict": "disproved",
+      "title": "Serialization adapter",
+      "location": "src/main.rs:215-217,255 and src/error.rs:10-16",
+      "reason": "The adapter converts serde_json errors to Other with exit 255. It runs for JSON and table. The /dev/full test covers a later write failure. Inlining merely relocates error handling and has no demonstrated benefit."
+    },
+    {
+      "id": 6,
+      "verdict": "disproved",
+      "title": "Second tracked record scan",
+      "location": "src/repository.rs:56-60,103-120 and tests/preview_cli.rs:251-285,321-355",
+      "reason": "The second scan is real. Collection and counting use the same nonempty records after Git deduplication. Summary skips collection and still requires counting. Four conflict stages yielded three paths, including both overlap and overlap/child. No count discrepancy or measured 1.5x gain supports changing this code."
+    },
+    {
+      "id": 7,
+      "verdict": "disproved",
+      "title": "Repeated Git setup",
+      "location": "tests/preview_cli.rs:221-232,398-409",
+      "reason": "Both calls use the same local identity, but one produces a gitlink target and the other seeds a filtered clone. The existing TempDir::git already isolates both. Extracting the argument list saves no process or wait and fixes no fixture failure."
+    },
+    {
+      "id": 8,
+      "verdict": "disproved",
+      "title": "Fixed title input",
+      "location": "src/grammar.rs:7-18,112-115 and src/main.rs:270-274",
+      "reason": "The two grammar assertions use different inputs. Production computes PreviewRepository once per invocation, including JSON and text. The table consumes that exact title. A literal substitution is an unmeasured micro-optimization and would displace tested behavior."
+    }
+  ],
+  "leads": [
+    {
+      "id": "10wh",
+      "title": "Table row allocation",
+      "verdict": "survived",
+      "reason": "src/output.rs:110-112,147-157 formats two padded cells and another row per line. Recomputing the 12 paired log ratios in 10wh.md gives a 2.2634x geometric mean and 1.7652x lower 95% paired t bound. Three individual pairs missed 1.5x. The aggregate clears the threshold only for the measured 128-column README with 300,000 short lines. Fixed AB order can bias timing. This is an independent calculation from recorded data. The temporary B binary was unavailable for rerun. Preserve display widths, continuation keys, separators and final newlines. ASCII equivalence alone does not establish Unicode correctness."
+    },
+    {
+      "id": "ci-cache",
+      "title": "Dependency cache",
+      "verdict": "disproved",
+      "reason": "ci.yml:15-22 runs Clippy and tests sequentially. The single local comparison in ci-wins.md saves 11.42 seconds gross but omits restore and upload. baseline.json warm runs reuse even the workspace build. Neither establishes a net hosted gain."
+    },
+    {
+      "id": "ci-concurrency",
+      "title": "Cancel superseded runs",
+      "verdict": "disproved",
+      "reason": "ci.yml:2-13 includes PRs and master pushes. No overlap frequency or saved time was measured. Cancellation changes which runs finish."
+    },
+    {
+      "id": "release-cross",
+      "title": "Prebuilt cross",
+      "verdict": "disproved",
+      "reason": "release.yml:151-189 installs cross in two separate target jobs. No compatible verified artifact or measured saving was supplied. Keep all five targets and distinct release checks."
+    }
+  ]
+}
